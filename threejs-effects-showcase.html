@@ -1,0 +1,1821 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Three.js Effects & Animations Showcase</title>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body {
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    }
+    * {
+      box-sizing: border-box;
+    }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useRef } = React;
+    const THREE = window.THREE;
+
+    // Perlin Noise Implementation
+    class PerlinNoise {
+      constructor(seed = 0) {
+        this.permutation = [];
+        for (let i = 0; i < 256; i++) {
+          this.permutation[i] = i;
+        }
+        for (let i = 255; i > 0; i--) {
+          const j = Math.floor(((seed + i) * 9301 + 49297) % 233280 / 233280 * (i + 1));
+          [this.permutation[i], this.permutation[j]] = [this.permutation[j], this.permutation[i]];
+        }
+        this.permutation = [...this.permutation, ...this.permutation];
+      }
+
+      fade(t) {
+        return t * t * t * (t * (t * 6 - 15) + 10);
+      }
+
+      lerp(t, a, b) {
+        return a + t * (b - a);
+      }
+
+      grad(hash, x, y, z) {
+        const h = hash & 15;
+        const u = h < 8 ? x : y;
+        const v = h < 4 ? y : h === 12 || h === 14 ? x : z;
+        return ((h & 1) === 0 ? u : -u) + ((h & 2) === 0 ? v : -v);
+      }
+
+      noise(x, y, z) {
+        const X = Math.floor(x) & 255;
+        const Y = Math.floor(y) & 255;
+        const Z = Math.floor(z) & 255;
+
+        x -= Math.floor(x);
+        y -= Math.floor(y);
+        z -= Math.floor(z);
+
+        const u = this.fade(x);
+        const v = this.fade(y);
+        const w = this.fade(z);
+
+        const A = this.permutation[X] + Y;
+        const AA = this.permutation[A] + Z;
+        const AB = this.permutation[A + 1] + Z;
+        const B = this.permutation[X + 1] + Y;
+        const BA = this.permutation[B] + Z;
+        const BB = this.permutation[B + 1] + Z;
+
+        return this.lerp(w,
+          this.lerp(v,
+            this.lerp(u,
+              this.grad(this.permutation[AA], x, y, z),
+              this.grad(this.permutation[BA], x - 1, y, z)
+            ),
+            this.lerp(u,
+              this.grad(this.permutation[AB], x, y - 1, z),
+              this.grad(this.permutation[BB], x - 1, y - 1, z)
+            )
+          ),
+          this.lerp(v,
+            this.lerp(u,
+              this.grad(this.permutation[AA + 1], x, y, z - 1),
+              this.grad(this.permutation[BA + 1], x - 1, y, z - 1)
+            ),
+            this.lerp(u,
+              this.grad(this.permutation[AB + 1], x, y - 1, z - 1),
+              this.grad(this.permutation[BB + 1], x - 1, y - 1, z - 1)
+            )
+          )
+        );
+      }
+    }
+
+    const ThreeJSEffectsShowcase = () => {
+      const containerRef = useRef(null);
+      const [currentEffect, setCurrentEffect] = useState('bubbles');
+      const [menuOpen, setMenuOpen] = useState(false);
+      const sceneRef = useRef({});
+
+      const effects = [
+        { id: 'bubbles', name: 'Bubble Spheres', category: 'Visual Effects', desc: '透明な泡が浮遊' },
+        { id: 'glass', name: 'Glass Effect', category: 'Visual Effects', desc: '透明な屈折シェーダー' },
+        { id: 'metaballs', name: 'Metaballs', category: 'Visual Effects', desc: '球体が融合する効果' },
+        { id: 'gooey', name: 'Gooey Effect', category: 'Visual Effects', desc: 'ねばねばした液体の動き' },
+        { id: 'perlin', name: 'Perlin Noise', category: 'Visual Effects', desc: '地形生成アニメーション' },
+        { id: 'ascii', name: 'ASCII Art', category: 'Visual Effects', desc: '3Dシーンをテキストで表現' },
+        { id: 'glitch', name: 'Glitch Effect', category: 'Visual Effects', desc: 'RGBシフト効果' },
+        { id: 'fire', name: 'Fire Simulation', category: 'Visual Effects', desc: '炎のパーティクル' },
+        { id: 'water', name: 'Water Simulation', category: 'Visual Effects', desc: '波紋効果' },
+        { id: 'rain', name: 'Rain Simulation', category: 'Visual Effects', desc: '雨の落下' },
+        { id: 'morphing', name: 'Morphing', category: 'Animations', desc: '形状間のスムーズな遷移' },
+        { id: 'exploding', name: 'Exploding', category: 'Animations', desc: 'ジオメトリの分解' },
+        { id: 'tunnel', name: 'Tunnel Effect', category: 'Animations', desc: '無限トンネル' },
+        { id: 'warp', name: 'Warp Effect', category: 'Animations', desc: 'ワープ速度' },
+        { id: 'flip', name: 'Flip Animation', category: 'Animations', desc: 'カードフリップ' },
+        { id: 'elastic', name: 'Elastic Motion', category: 'Animations', desc: 'バウンス効果' },
+        { id: 'magnetic', name: 'Magnetic Effect', category: 'Animations', desc: 'マウスへの引き寄せ' },
+        { id: 'hover', name: 'Hover Effect', category: 'Interactions', desc: 'ホバーでハイライト' },
+        { id: 'drag', name: 'Draggable Objects', category: 'Interactions', desc: 'ドラッグ可能' },
+        { id: 'scroll', name: 'Scroll Linked', category: 'Interactions', desc: 'スクロール連動' },
+        { id: 'mousetrail', name: 'Mouse Trail', category: 'Interactions', desc: 'カーソル追従' },
+        { id: 'cursor', name: 'Cursor Effect', category: 'Interactions', desc: 'カスタムカーソル' },
+      ];
+
+      useEffect(() => {
+        if (!containerRef.current) return;
+
+        if (sceneRef.current.cleanup) {
+          sceneRef.current.cleanup();
+        }
+        if (sceneRef.current.animationId) {
+          cancelAnimationFrame(sceneRef.current.animationId);
+        }
+        if (sceneRef.current.renderer) {
+          sceneRef.current.renderer.dispose();
+        }
+
+        const container = containerRef.current;
+        const width = container.clientWidth;
+        const height = container.clientHeight;
+
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(75, width / height, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        renderer.setSize(width, height);
+        renderer.setClearColor(0x000000, 1);
+        container.innerHTML = '';
+        container.appendChild(renderer.domElement);
+
+        sceneRef.current = { scene, camera, renderer };
+
+        let cleanup = () => {};
+
+        // Effect implementations
+        switch (currentEffect) {
+          case 'bubbles':
+            cleanup = createBubbleEffect(scene, camera, renderer);
+            break;
+          case 'glass':
+            cleanup = createGlassEffect(scene, camera, renderer);
+            break;
+          case 'metaballs':
+            cleanup = createMetaballsEffect(scene, camera, renderer);
+            break;
+          case 'gooey':
+            cleanup = createGooeyEffect(scene, camera, renderer);
+            break;
+          case 'perlin':
+            cleanup = createPerlinEffect(scene, camera, renderer);
+            break;
+          case 'ascii':
+            cleanup = createAsciiEffect(scene, camera, renderer, container);
+            break;
+          case 'glitch':
+            cleanup = createGlitchEffect(scene, camera, renderer);
+            break;
+          case 'fire':
+            cleanup = createFireEffect(scene, camera, renderer);
+            break;
+          case 'water':
+            cleanup = createWaterEffect(scene, camera, renderer);
+            break;
+          case 'rain':
+            cleanup = createRainEffect(scene, camera, renderer);
+            break;
+          case 'morphing':
+            cleanup = createMorphingEffect(scene, camera, renderer);
+            break;
+          case 'exploding':
+            cleanup = createExplodingEffect(scene, camera, renderer);
+            break;
+          case 'tunnel':
+            cleanup = createTunnelEffect(scene, camera, renderer);
+            break;
+          case 'warp':
+            cleanup = createWarpEffect(scene, camera, renderer);
+            break;
+          case 'flip':
+            cleanup = createFlipEffect(scene, camera, renderer);
+            break;
+          case 'elastic':
+            cleanup = createElasticEffect(scene, camera, renderer);
+            break;
+          case 'magnetic':
+            cleanup = createMagneticEffect(scene, camera, renderer, container);
+            break;
+          case 'hover':
+            cleanup = createHoverEffect(scene, camera, renderer, container);
+            break;
+          case 'drag':
+            cleanup = createDragEffect(scene, camera, renderer, container);
+            break;
+          case 'scroll':
+            cleanup = createScrollEffect(scene, camera, renderer);
+            break;
+          case 'mousetrail':
+            cleanup = createMouseTrailEffect(scene, camera, renderer, container);
+            break;
+          case 'cursor':
+            cleanup = createCursorEffect(scene, camera, renderer, container);
+            break;
+        }
+
+        sceneRef.current.cleanup = cleanup;
+
+        const handleResize = () => {
+          const w = container.clientWidth;
+          const h = container.clientHeight;
+          camera.aspect = w / h;
+          camera.updateProjectionMatrix();
+          renderer.setSize(w, h);
+        };
+        window.addEventListener('resize', handleResize);
+
+        return () => {
+          window.removeEventListener('resize', handleResize);
+          if (cleanup) cleanup();
+          if (sceneRef.current.animationId) {
+            cancelAnimationFrame(sceneRef.current.animationId);
+          }
+          renderer.dispose();
+        };
+      }, [currentEffect]);
+
+      // Effect 1: Bubble Spheres
+      function createBubbleEffect(scene, camera, renderer) {
+        camera.position.z = 5;
+
+        const bubbles = [];
+
+        for (let i = 0; i < 20; i++) {
+          const radius = Math.random() * 0.3 + 0.1;
+          const geometry = new THREE.SphereGeometry(radius, 32, 32);
+          const material = new THREE.MeshPhongMaterial({
+            color: 0x4499ff,
+            transparent: true,
+            opacity: 0.6,
+            shininess: 100,
+          });
+          const mesh = new THREE.Mesh(geometry, material);
+
+          mesh.position.set(
+            (Math.random() - 0.5) * 8,
+            (Math.random() - 0.5) * 6 - 3,
+            (Math.random() - 0.5) * 4
+          );
+
+          bubbles.push({
+            mesh,
+            speed: Math.random() * 0.01 + 0.005,
+            direction: new THREE.Vector3(
+              (Math.random() - 0.5) * 0.02,
+              1,
+              (Math.random() - 0.5) * 0.02
+            ).normalize(),
+          });
+
+          scene.add(mesh);
+        }
+
+        const light = new THREE.PointLight(0xffffff, 1, 100);
+        light.position.set(5, 5, 5);
+        scene.add(light);
+
+        const ambientLight = new THREE.AmbientLight(0x404040);
+        scene.add(ambientLight);
+
+        function animate() {
+          bubbles.forEach(bubble => {
+            bubble.mesh.position.add(bubble.direction.clone().multiplyScalar(bubble.speed));
+
+            if (bubble.mesh.position.y > 4) {
+              bubble.mesh.position.y = -4;
+              bubble.mesh.position.x = (Math.random() - 0.5) * 8;
+            }
+
+            bubble.mesh.rotation.x += 0.01;
+            bubble.mesh.rotation.y += 0.01;
+          });
+
+          renderer.render(scene, camera);
+          sceneRef.current.animationId = requestAnimationFrame(animate);
+        }
+        animate();
+
+        return () => {
+          bubbles.forEach(b => {
+            b.mesh.geometry.dispose();
+            b.mesh.material.dispose();
+          });
+          light.dispose();
+          ambientLight.dispose();
+        };
+      }
+
+      // Effect 2: Glass Effect
+      function createGlassEffect(scene, camera, renderer) {
+        camera.position.z = 5;
+
+        const geometry = new THREE.TorusGeometry(1, 0.4, 16, 100);
+        const material = new THREE.MeshPhysicalMaterial({
+          color: 0xffffff,
+          transparent: true,
+          opacity: 0.3,
+          roughness: 0.1,
+          metalness: 0.1,
+          reflectivity: 0.9,
+        });
+        const torus = new THREE.Mesh(geometry, material);
+        scene.add(torus);
+
+        const cubeRenderTarget = new THREE.WebGLCubeRenderTarget(256);
+        const cubeCamera = new THREE.CubeCamera(0.1, 10, cubeRenderTarget);
+        scene.add(cubeCamera);
+
+        const light = new THREE.DirectionalLight(0xffffff, 1);
+        light.position.set(5, 5, 5);
+        scene.add(light);
+
+        const ambientLight = new THREE.AmbientLight(0x404040);
+        scene.add(ambientLight);
+
+        function animate() {
+          torus.rotation.x += 0.01;
+          torus.rotation.y += 0.01;
+
+          renderer.render(scene, camera);
+          sceneRef.current.animationId = requestAnimationFrame(animate);
+        }
+        animate();
+
+        return () => {
+          geometry.dispose();
+          material.dispose();
+          cubeRenderTarget.dispose();
+          light.dispose();
+          ambientLight.dispose();
+        };
+      }
+
+      // Effect 3: Metaballs
+      function createMetaballsEffect(scene, camera, renderer) {
+        camera.position.z = 5;
+
+        const balls = [];
+
+        for (let i = 0; i < 5; i++) {
+          const geometry = new THREE.SphereGeometry(0.5, 32, 32);
+          const material = new THREE.MeshPhongMaterial({
+            color: new THREE.Color().setHSL(i / 5, 1, 0.5),
+            shininess: 100,
+          });
+          const mesh = new THREE.Mesh(geometry, material);
+
+          mesh.position.set(
+            (Math.random() - 0.5) * 4,
+            (Math.random() - 0.5) * 4,
+            (Math.random() - 0.5) * 2
+          );
+
+          balls.push({
+            mesh,
+            velocity: new THREE.Vector3(
+              (Math.random() - 0.5) * 0.02,
+              (Math.random() - 0.5) * 0.02,
+              (Math.random() - 0.5) * 0.02
+            ),
+          });
+
+          scene.add(mesh);
+        }
+
+        const light = new THREE.PointLight(0xffffff, 1, 100);
+        light.position.set(5, 5, 5);
+        scene.add(light);
+
+        const ambientLight = new THREE.AmbientLight(0x404040);
+        scene.add(ambientLight);
+
+        function animate() {
+          balls.forEach((ball, i) => {
+            ball.mesh.position.add(ball.velocity);
+
+            if (Math.abs(ball.mesh.position.x) > 2) ball.velocity.x *= -1;
+            if (Math.abs(ball.mesh.position.y) > 2) ball.velocity.y *= -1;
+            if (Math.abs(ball.mesh.position.z) > 1) ball.velocity.z *= -1;
+
+            balls.forEach((other, j) => {
+              if (i !== j) {
+                const distance = ball.mesh.position.distanceTo(other.mesh.position);
+                if (distance < 1.5) {
+                  const scale = 1 + (1.5 - distance) * 0.3;
+                  ball.mesh.scale.set(scale, scale, scale);
+                } else {
+                  ball.mesh.scale.lerp(new THREE.Vector3(1, 1, 1), 0.1);
+                }
+              }
+            });
+          });
+
+          renderer.render(scene, camera);
+          sceneRef.current.animationId = requestAnimationFrame(animate);
+        }
+        animate();
+
+        return () => {
+          balls.forEach(b => {
+            b.mesh.geometry.dispose();
+            b.mesh.material.dispose();
+          });
+          light.dispose();
+          ambientLight.dispose();
+        };
+      }
+
+      // Effect 4: Gooey Effect
+      function createGooeyEffect(scene, camera, renderer) {
+        camera.position.z = 5;
+
+        const spheres = [];
+
+        for (let i = 0; i < 8; i++) {
+          const geometry = new THREE.SphereGeometry(0.3, 32, 32);
+          const material = new THREE.MeshPhongMaterial({
+            color: 0xff6699,
+            shininess: 100,
+          });
+          const mesh = new THREE.Mesh(geometry, material);
+
+          mesh.position.set(
+            (Math.random() - 0.5) * 4,
+            (Math.random() - 0.5) * 4,
+            0
+          );
+
+          spheres.push({
+            mesh,
+            target: new THREE.Vector3(
+              (Math.random() - 0.5) * 4,
+              (Math.random() - 0.5) * 4,
+              0
+            ),
+            speed: 0.02 + Math.random() * 0.02,
+          });
+
+          scene.add(mesh);
+        }
+
+        const light = new THREE.PointLight(0xffffff, 1, 100);
+        light.position.set(5, 5, 5);
+        scene.add(light);
+
+        const ambientLight = new THREE.AmbientLight(0x404040);
+        scene.add(ambientLight);
+
+        function animate() {
+          spheres.forEach((sphere, i) => {
+            const direction = sphere.target.clone().sub(sphere.mesh.position);
+            const distance = direction.length();
+
+            if (distance < 0.1) {
+              sphere.target.set(
+                (Math.random() - 0.5) * 4,
+                (Math.random() - 0.5) * 4,
+                0
+              );
+            }
+
+            direction.normalize().multiplyScalar(sphere.speed);
+            sphere.mesh.position.add(direction);
+
+            spheres.forEach((other, j) => {
+              if (i !== j) {
+                const dist = sphere.mesh.position.distanceTo(other.mesh.position);
+                if (dist < 1) {
+                  const stretchFactor = 1 + (1 - dist) * 0.5;
+                  const dir = other.mesh.position.clone().sub(sphere.mesh.position).normalize();
+                  sphere.mesh.scale.x = 1 + Math.abs(dir.x) * (stretchFactor - 1);
+                  sphere.mesh.scale.y = 1 + Math.abs(dir.y) * (stretchFactor - 1);
+                } else {
+                  sphere.mesh.scale.lerp(new THREE.Vector3(1, 1, 1), 0.1);
+                }
+              }
+            });
+          });
+
+          renderer.render(scene, camera);
+          sceneRef.current.animationId = requestAnimationFrame(animate);
+        }
+        animate();
+
+        return () => {
+          spheres.forEach(s => {
+            s.mesh.geometry.dispose();
+            s.mesh.material.dispose();
+          });
+          light.dispose();
+          ambientLight.dispose();
+        };
+      }
+
+      // Effect 5: Perlin Noise
+      function createPerlinEffect(scene, camera, renderer) {
+        camera.position.set(0, 5, 10);
+        camera.lookAt(0, 0, 0);
+
+        const perlin = new PerlinNoise(42);
+        const geometry = new THREE.PlaneGeometry(10, 10, 50, 50);
+        const material = new THREE.MeshPhongMaterial({
+          color: 0x00ff88,
+          wireframe: false,
+          side: THREE.DoubleSide,
+        });
+        const plane = new THREE.Mesh(geometry, material);
+        plane.rotation.x = -Math.PI / 2;
+        scene.add(plane);
+
+        const light = new THREE.DirectionalLight(0xffffff, 1);
+        light.position.set(0, 5, 5);
+        scene.add(light);
+
+        const ambientLight = new THREE.AmbientLight(0x404040);
+        scene.add(ambientLight);
+
+        let time = 0;
+
+        function animate() {
+          time += 0.01;
+
+          const positions = geometry.attributes.position;
+          for (let i = 0; i < positions.count; i++) {
+            const x = positions.getX(i);
+            const y = positions.getY(i);
+            const noise = perlin.noise(x * 0.3, y * 0.3, time);
+            positions.setZ(i, noise * 2);
+          }
+          positions.needsUpdate = true;
+          geometry.computeVertexNormals();
+
+          renderer.render(scene, camera);
+          sceneRef.current.animationId = requestAnimationFrame(animate);
+        }
+        animate();
+
+        return () => {
+          geometry.dispose();
+          material.dispose();
+          light.dispose();
+          ambientLight.dispose();
+        };
+      }
+
+      // Effect 6: ASCII Art
+      function createAsciiEffect(scene, camera, renderer, container) {
+        camera.position.z = 5;
+
+        const geometry = new THREE.TorusKnotGeometry(1, 0.3, 100, 16);
+        const material = new THREE.MeshPhongMaterial({ color: 0xff6600 });
+        const torusKnot = new THREE.Mesh(geometry, material);
+        scene.add(torusKnot);
+
+        const light = new THREE.PointLight(0xffffff, 1, 100);
+        light.position.set(5, 5, 5);
+        scene.add(light);
+
+        const ambientLight = new THREE.AmbientLight(0x404040);
+        scene.add(ambientLight);
+
+        const asciiChars = ' .:-=+*#%@';
+        const asciiCanvas = document.createElement('div');
+        asciiCanvas.style.position = 'absolute';
+        asciiCanvas.style.top = '0';
+        asciiCanvas.style.left = '0';
+        asciiCanvas.style.fontFamily = 'monospace';
+        asciiCanvas.style.fontSize = '8px';
+        asciiCanvas.style.lineHeight = '8px';
+        asciiCanvas.style.color = '#0f0';
+        asciiCanvas.style.backgroundColor = 'black';
+        asciiCanvas.style.whiteSpace = 'pre';
+        asciiCanvas.style.pointerEvents = 'none';
+        container.appendChild(asciiCanvas);
+
+        const width = 100;
+        const height = 50;
+
+        function animate() {
+          torusKnot.rotation.x += 0.01;
+          torusKnot.rotation.y += 0.01;
+
+          renderer.render(scene, camera);
+
+          const imgData = renderer.domElement.toDataURL();
+          const img = new Image();
+          img.src = imgData;
+          img.onload = () => {
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext('2d');
+            if (ctx) {
+              ctx.drawImage(img, 0, 0, width, height);
+              const imageData = ctx.getImageData(0, 0, width, height);
+              let ascii = '';
+
+              for (let y = 0; y < height; y++) {
+                for (let x = 0; x < width; x++) {
+                  const offset = (y * width + x) * 4;
+                  const r = imageData.data[offset];
+                  const g = imageData.data[offset + 1];
+                  const b = imageData.data[offset + 2];
+                  const brightness = (r + g + b) / 3;
+                  const charIndex = Math.floor((brightness / 255) * (asciiChars.length - 1));
+                  ascii += asciiChars[charIndex];
+                }
+                ascii += '\n';
+              }
+
+              asciiCanvas.textContent = ascii;
+            }
+          };
+
+          sceneRef.current.animationId = requestAnimationFrame(animate);
+        }
+        animate();
+
+        return () => {
+          geometry.dispose();
+          material.dispose();
+          light.dispose();
+          ambientLight.dispose();
+          if (container.contains(asciiCanvas)) {
+            container.removeChild(asciiCanvas);
+          }
+        };
+      }
+
+      // Effect 7: Glitch Effect
+      function createGlitchEffect(scene, camera, renderer) {
+        camera.position.z = 5;
+
+        const geometry = new THREE.BoxGeometry(2, 2, 2);
+        const material = new THREE.MeshPhongMaterial({ color: 0xff00ff });
+        const cube = new THREE.Mesh(geometry, material);
+        scene.add(cube);
+
+        const light = new THREE.PointLight(0xffffff, 1, 100);
+        light.position.set(5, 5, 5);
+        scene.add(light);
+
+        const ambientLight = new THREE.AmbientLight(0x404040);
+        scene.add(ambientLight);
+
+        let glitchAmount = 0;
+
+        function animate() {
+          cube.rotation.x += 0.01;
+          cube.rotation.y += 0.01;
+
+          if (Math.random() < 0.05) {
+            glitchAmount = Math.random() * 2;
+            cube.position.x = (Math.random() - 0.5) * glitchAmount;
+            cube.position.y = (Math.random() - 0.5) * glitchAmount;
+            material.color.setHex(
+              Math.random() > 0.5 ? 0xff0000 : Math.random() > 0.5 ? 0x00ff00 : 0x0000ff
+            );
+          } else {
+            cube.position.lerp(new THREE.Vector3(0, 0, 0), 0.1);
+            glitchAmount *= 0.95;
+          }
+
+          renderer.render(scene, camera);
+          sceneRef.current.animationId = requestAnimationFrame(animate);
+        }
+        animate();
+
+        return () => {
+          geometry.dispose();
+          material.dispose();
+          light.dispose();
+          ambientLight.dispose();
+        };
+      }
+
+      // Effect 8: Fire Simulation
+      function createFireEffect(scene, camera, renderer) {
+        camera.position.set(0, 2, 8);
+        camera.lookAt(0, 2, 0);
+
+        const particles = [];
+
+        const light = new THREE.PointLight(0xff6600, 2, 50);
+        light.position.set(0, 1, 0);
+        scene.add(light);
+
+        const ambientLight = new THREE.AmbientLight(0x330000);
+        scene.add(ambientLight);
+
+        function createParticle() {
+          const geometry = new THREE.SphereGeometry(0.1, 8, 8);
+          const material = new THREE.MeshBasicMaterial({
+            color: 0xff0000,
+            transparent: true,
+            opacity: 1,
+          });
+          const mesh = new THREE.Mesh(geometry, material);
+
+          mesh.position.set(
+            (Math.random() - 0.5) * 0.5,
+            0,
+            (Math.random() - 0.5) * 0.5
+          );
+
+          particles.push({
+            mesh,
+            velocity: new THREE.Vector3(
+              (Math.random() - 0.5) * 0.02,
+              0.05 + Math.random() * 0.05,
+              (Math.random() - 0.5) * 0.02
+            ),
+            life: 1,
+          });
+
+          scene.add(mesh);
+        }
+
+        function animate() {
+          if (particles.length < 100 && Math.random() < 0.3) {
+            createParticle();
+          }
+
+          for (let i = particles.length - 1; i >= 0; i--) {
+            const particle = particles[i];
+            particle.mesh.position.add(particle.velocity);
+            particle.life -= 0.01;
+
+            particle.mesh.material.opacity = particle.life;
+
+            const t = 1 - particle.life;
+            if (t < 0.3) {
+              particle.mesh.material.color.setHex(0xff0000);
+            } else if (t < 0.6) {
+              particle.mesh.material.color.setHex(0xff6600);
+            } else {
+              particle.mesh.material.color.setHex(0xffff00);
+            }
+
+            if (particle.life <= 0) {
+              scene.remove(particle.mesh);
+              particle.mesh.geometry.dispose();
+              particle.mesh.material.dispose();
+              particles.splice(i, 1);
+            }
+          }
+
+          light.intensity = 2 + Math.sin(Date.now() * 0.01) * 0.5;
+
+          renderer.render(scene, camera);
+          sceneRef.current.animationId = requestAnimationFrame(animate);
+        }
+        animate();
+
+        return () => {
+          particles.forEach(p => {
+            p.mesh.geometry.dispose();
+            p.mesh.material.dispose();
+          });
+          light.dispose();
+          ambientLight.dispose();
+        };
+      }
+
+      // Effect 9: Water Simulation
+      function createWaterEffect(scene, camera, renderer) {
+        camera.position.set(0, 3, 5);
+        camera.lookAt(0, 0, 0);
+
+        const geometry = new THREE.PlaneGeometry(10, 10, 50, 50);
+        const material = new THREE.MeshPhongMaterial({
+          color: 0x0088ff,
+          transparent: true,
+          opacity: 0.8,
+          side: THREE.DoubleSide,
+          shininess: 100,
+        });
+        const water = new THREE.Mesh(geometry, material);
+        water.rotation.x = -Math.PI / 2;
+        scene.add(water);
+
+        const light = new THREE.DirectionalLight(0xffffff, 1);
+        light.position.set(5, 10, 5);
+        scene.add(light);
+
+        const ambientLight = new THREE.AmbientLight(0x404040);
+        scene.add(ambientLight);
+
+        let time = 0;
+
+        function animate() {
+          time += 0.05;
+
+          const positions = geometry.attributes.position;
+          for (let i = 0; i < positions.count; i++) {
+            const x = positions.getX(i);
+            const y = positions.getY(i);
+            const wave1 = Math.sin(x * 0.5 + time) * 0.3;
+            const wave2 = Math.cos(y * 0.5 + time * 0.8) * 0.3;
+            positions.setZ(i, wave1 + wave2);
+          }
+          positions.needsUpdate = true;
+          geometry.computeVertexNormals();
+
+          renderer.render(scene, camera);
+          sceneRef.current.animationId = requestAnimationFrame(animate);
+        }
+        animate();
+
+        return () => {
+          geometry.dispose();
+          material.dispose();
+          light.dispose();
+          ambientLight.dispose();
+        };
+      }
+
+      // Effect 10: Rain Simulation
+      function createRainEffect(scene, camera, renderer) {
+        camera.position.z = 5;
+        scene.fog = new THREE.Fog(0x333333, 1, 20);
+
+        const raindrops = [];
+
+        for (let i = 0; i < 200; i++) {
+          const geometry = new THREE.CylinderGeometry(0.01, 0.01, 0.3, 8);
+          const material = new THREE.MeshBasicMaterial({ color: 0xaaaaff, transparent: true, opacity: 0.6 });
+          const raindrop = new THREE.Mesh(geometry, material);
+
+          raindrop.position.set(
+            (Math.random() - 0.5) * 20,
+            Math.random() * 20,
+            (Math.random() - 0.5) * 20
+          );
+
+          raindrops.push(raindrop);
+          scene.add(raindrop);
+        }
+
+        const groundGeometry = new THREE.PlaneGeometry(20, 20);
+        const groundMaterial = new THREE.MeshBasicMaterial({ color: 0x222222 });
+        const ground = new THREE.Mesh(groundGeometry, groundMaterial);
+        ground.rotation.x = -Math.PI / 2;
+        ground.position.y = -5;
+        scene.add(ground);
+
+        const ambientLight = new THREE.AmbientLight(0x404040);
+        scene.add(ambientLight);
+
+        function animate() {
+          raindrops.forEach(drop => {
+            drop.position.y -= 0.2;
+
+            if (drop.position.y < -5) {
+              drop.position.y = 10;
+              drop.position.x = (Math.random() - 0.5) * 20;
+              drop.position.z = (Math.random() - 0.5) * 20;
+            }
+          });
+
+          renderer.render(scene, camera);
+          sceneRef.current.animationId = requestAnimationFrame(animate);
+        }
+        animate();
+
+        return () => {
+          raindrops.forEach(drop => {
+            drop.geometry.dispose();
+            drop.material.dispose();
+          });
+          ground.geometry.dispose();
+          ground.material.dispose();
+          ambientLight.dispose();
+          scene.fog = null;
+        };
+      }
+
+      // Effect 11: Morphing
+      function createMorphingEffect(scene, camera, renderer) {
+        camera.position.z = 5;
+
+        const geometries = [
+          new THREE.SphereGeometry(1, 32, 32),
+          new THREE.BoxGeometry(2, 2, 2),
+          new THREE.TorusGeometry(1, 0.4, 16, 100),
+          new THREE.ConeGeometry(1, 2, 32),
+        ];
+
+        let currentGeometryIndex = 0;
+        const material = new THREE.MeshPhongMaterial({ color: 0x00ff88 });
+        const mesh = new THREE.Mesh(geometries[currentGeometryIndex], material);
+        scene.add(mesh);
+
+        const light = new THREE.PointLight(0xffffff, 1, 100);
+        light.position.set(5, 5, 5);
+        scene.add(light);
+
+        const ambientLight = new THREE.AmbientLight(0x404040);
+        scene.add(ambientLight);
+
+        let morphProgress = 0;
+        let morphing = false;
+
+        function animate() {
+          mesh.rotation.x += 0.01;
+          mesh.rotation.y += 0.01;
+
+          if (!morphing && Math.random() < 0.01) {
+            morphing = true;
+            morphProgress = 0;
+          }
+
+          if (morphing) {
+            morphProgress += 0.02;
+            const scale = 1 + Math.sin(morphProgress * Math.PI) * 0.5;
+            mesh.scale.set(scale, scale, scale);
+
+            if (morphProgress >= 1) {
+              morphing = false;
+              mesh.geometry.dispose();
+              currentGeometryIndex = (currentGeometryIndex + 1) % geometries.length;
+              mesh.geometry = geometries[currentGeometryIndex];
+              mesh.scale.set(1, 1, 1);
+            }
+          }
+
+          renderer.render(scene, camera);
+          sceneRef.current.animationId = requestAnimationFrame(animate);
+        }
+        animate();
+
+        return () => {
+          geometries.forEach(g => g.dispose());
+          material.dispose();
+          light.dispose();
+          ambientLight.dispose();
+        };
+      }
+
+      // Effect 12: Exploding
+      function createExplodingEffect(scene, camera, renderer) {
+        camera.position.z = 5;
+
+        const geometry = new THREE.IcosahedronGeometry(1, 1);
+        const material = new THREE.MeshPhongMaterial({ color: 0xff0066 });
+        const icosahedron = new THREE.Mesh(geometry, material);
+        scene.add(icosahedron);
+
+        const light = new THREE.PointLight(0xffffff, 1, 100);
+        light.position.set(5, 5, 5);
+        scene.add(light);
+
+        const ambientLight = new THREE.AmbientLight(0x404040);
+        scene.add(ambientLight);
+
+        let exploding = false;
+        let explodeProgress = 0;
+        const fragments = [];
+
+        function explode() {
+          exploding = true;
+          explodeProgress = 0;
+          scene.remove(icosahedron);
+
+          const positions = geometry.attributes.position;
+          const fragmentGeometry = new THREE.TetrahedronGeometry(0.2);
+
+          for (let i = 0; i < positions.count; i += 3) {
+            const fragmentMaterial = new THREE.MeshPhongMaterial({
+              color: new THREE.Color().setHSL(Math.random(), 1, 0.5),
+            });
+            const fragment = new THREE.Mesh(fragmentGeometry, fragmentMaterial);
+
+            const x = (positions.getX(i) + positions.getX(i + 1) + positions.getX(i + 2)) / 3;
+            const y = (positions.getY(i) + positions.getY(i + 1) + positions.getY(i + 2)) / 3;
+            const z = (positions.getZ(i) + positions.getZ(i + 1) + positions.getZ(i + 2)) / 3;
+
+            fragment.position.set(x, y, z);
+
+            const velocity = new THREE.Vector3(x, y, z).normalize().multiplyScalar(0.05);
+            fragments.push({ mesh: fragment, velocity });
+            scene.add(fragment);
+          }
+        }
+
+        function animate() {
+          if (!exploding) {
+            icosahedron.rotation.x += 0.01;
+            icosahedron.rotation.y += 0.01;
+
+            if (Math.random() < 0.01) {
+              explode();
+            }
+          } else {
+            explodeProgress += 0.01;
+
+            fragments.forEach(fragment => {
+              fragment.mesh.position.add(fragment.velocity);
+              fragment.velocity.y -= 0.001;
+              fragment.mesh.rotation.x += 0.05;
+              fragment.mesh.rotation.y += 0.05;
+
+              fragment.mesh.material.opacity = 1 - explodeProgress;
+              fragment.mesh.material.transparent = true;
+            });
+
+            if (explodeProgress >= 1) {
+              fragments.forEach(fragment => {
+                scene.remove(fragment.mesh);
+                fragment.mesh.geometry.dispose();
+                fragment.mesh.material.dispose();
+              });
+              fragments.length = 0;
+              exploding = false;
+              scene.add(icosahedron);
+            }
+          }
+
+          renderer.render(scene, camera);
+          sceneRef.current.animationId = requestAnimationFrame(animate);
+        }
+        animate();
+
+        return () => {
+          geometry.dispose();
+          material.dispose();
+          fragments.forEach(f => {
+            f.mesh.geometry.dispose();
+            f.mesh.material.dispose();
+          });
+          light.dispose();
+          ambientLight.dispose();
+        };
+      }
+
+      // Effect 13: Tunnel Effect
+      function createTunnelEffect(scene, camera, renderer) {
+        camera.position.z = 0;
+
+        const tunnelSegments = [];
+
+        for (let i = 0; i < 20; i++) {
+          const geometry = new THREE.TorusGeometry(2, 0.5, 16, 32);
+          const material = new THREE.MeshPhongMaterial({
+            color: new THREE.Color().setHSL(i / 20, 1, 0.5),
+            wireframe: true,
+          });
+          const torus = new THREE.Mesh(geometry, material);
+          torus.position.z = -i * 3;
+          tunnelSegments.push(torus);
+          scene.add(torus);
+        }
+
+        const light = new THREE.PointLight(0xffffff, 1, 100);
+        light.position.set(0, 0, 5);
+        scene.add(light);
+
+        const ambientLight = new THREE.AmbientLight(0x202020);
+        scene.add(ambientLight);
+
+        function animate() {
+          tunnelSegments.forEach(segment => {
+            segment.position.z += 0.1;
+            segment.rotation.z += 0.01;
+
+            if (segment.position.z > 5) {
+              segment.position.z = -60;
+            }
+          });
+
+          camera.position.z = Math.sin(Date.now() * 0.001) * 0.5;
+
+          renderer.render(scene, camera);
+          sceneRef.current.animationId = requestAnimationFrame(animate);
+        }
+        animate();
+
+        return () => {
+          tunnelSegments.forEach(segment => {
+            segment.geometry.dispose();
+            segment.material.dispose();
+          });
+          light.dispose();
+          ambientLight.dispose();
+        };
+      }
+
+      // Effect 14: Warp Effect
+      function createWarpEffect(scene, camera, renderer) {
+        camera.position.z = 5;
+
+        const stars = [];
+
+        for (let i = 0; i < 500; i++) {
+          const geometry = new THREE.SphereGeometry(0.05, 8, 8);
+          const material = new THREE.MeshBasicMaterial({ color: 0xffffff });
+          const star = new THREE.Mesh(geometry, material);
+
+          star.position.set(
+            (Math.random() - 0.5) * 50,
+            (Math.random() - 0.5) * 50,
+            (Math.random() - 0.5) * 50 - 25
+          );
+
+          stars.push(star);
+          scene.add(star);
+        }
+
+        let warpSpeed = 0;
+        let warping = false;
+
+        function animate() {
+          if (Math.random() < 0.01 && !warping) {
+            warping = true;
+            warpSpeed = 0;
+          }
+
+          if (warping) {
+            warpSpeed += 0.1;
+            if (warpSpeed > 5) {
+              warpSpeed = 5;
+              if (Math.random() < 0.02) {
+                warping = false;
+              }
+            }
+          } else {
+            warpSpeed *= 0.95;
+          }
+
+          stars.forEach(star => {
+            star.position.z += warpSpeed;
+
+            const scale = 1 + warpSpeed * 0.5;
+            star.scale.set(1, 1, scale);
+
+            if (star.position.z > 10) {
+              star.position.z = -50;
+              star.position.x = (Math.random() - 0.5) * 50;
+              star.position.y = (Math.random() - 0.5) * 50;
+            }
+          });
+
+          renderer.render(scene, camera);
+          sceneRef.current.animationId = requestAnimationFrame(animate);
+        }
+        animate();
+
+        return () => {
+          stars.forEach(star => {
+            star.geometry.dispose();
+            star.material.dispose();
+          });
+        };
+      }
+
+      // Effect 15: Flip Animation
+      function createFlipEffect(scene, camera, renderer) {
+        camera.position.z = 5;
+
+        const geometry = new THREE.BoxGeometry(2, 3, 0.1);
+        const materials = [
+          new THREE.MeshBasicMaterial({ color: 0xff0000 }),
+          new THREE.MeshBasicMaterial({ color: 0xff0000 }),
+          new THREE.MeshBasicMaterial({ color: 0xff0000 }),
+          new THREE.MeshBasicMaterial({ color: 0xff0000 }),
+          new THREE.MeshBasicMaterial({ color: 0x0000ff }),
+          new THREE.MeshBasicMaterial({ color: 0x00ff00 }),
+        ];
+        const card = new THREE.Mesh(geometry, materials);
+        scene.add(card);
+
+        const ambientLight = new THREE.AmbientLight(0xffffff);
+        scene.add(ambientLight);
+
+        let flipping = false;
+        let flipProgress = 0;
+
+        function animate() {
+          if (!flipping && Math.random() < 0.02) {
+            flipping = true;
+            flipProgress = 0;
+          }
+
+          if (flipping) {
+            flipProgress += 0.05;
+            card.rotation.y = flipProgress * Math.PI * 2;
+
+            if (flipProgress >= 1) {
+              flipping = false;
+              card.rotation.y = 0;
+            }
+          }
+
+          renderer.render(scene, camera);
+          sceneRef.current.animationId = requestAnimationFrame(animate);
+        }
+        animate();
+
+        return () => {
+          geometry.dispose();
+          materials.forEach(m => m.dispose());
+          ambientLight.dispose();
+        };
+      }
+
+      // Effect 16: Elastic Motion
+      function createElasticEffect(scene, camera, renderer) {
+        camera.position.z = 5;
+
+        const geometry = new THREE.SphereGeometry(0.5, 32, 32);
+        const material = new THREE.MeshPhongMaterial({ color: 0xff6600 });
+        const ball = new THREE.Mesh(geometry, material);
+        scene.add(ball);
+
+        const light = new THREE.PointLight(0xffffff, 1, 100);
+        light.position.set(5, 5, 5);
+        scene.add(light);
+
+        const ambientLight = new THREE.AmbientLight(0x404040);
+        scene.add(ambientLight);
+
+        let velocity = new THREE.Vector3(0, 0, 0);
+        let bouncing = false;
+
+        function animate() {
+          if (!bouncing && Math.random() < 0.02) {
+            bouncing = true;
+            velocity.y = 0.15;
+          }
+
+          if (bouncing) {
+            velocity.y -= 0.005;
+            ball.position.y += velocity.y;
+
+            const squashFactor = Math.abs(velocity.y) * 2;
+            ball.scale.set(1 + squashFactor * 0.3, 1 - squashFactor * 0.3, 1 + squashFactor * 0.3);
+
+            if (ball.position.y <= 0) {
+              ball.position.y = 0;
+              velocity.y *= -0.7;
+
+              if (Math.abs(velocity.y) < 0.01) {
+                bouncing = false;
+                velocity.y = 0;
+                ball.scale.set(1, 1, 1);
+              }
+            }
+          }
+
+          renderer.render(scene, camera);
+          sceneRef.current.animationId = requestAnimationFrame(animate);
+        }
+        animate();
+
+        return () => {
+          geometry.dispose();
+          material.dispose();
+          light.dispose();
+          ambientLight.dispose();
+        };
+      }
+
+      // Effect 17: Magnetic Effect
+      function createMagneticEffect(scene, camera, renderer, container) {
+        camera.position.z = 5;
+
+        const spheres = [];
+
+        for (let i = 0; i < 20; i++) {
+          const geometry = new THREE.SphereGeometry(0.2, 16, 16);
+          const material = new THREE.MeshPhongMaterial({
+            color: new THREE.Color().setHSL(i / 20, 1, 0.5),
+          });
+          const sphere = new THREE.Mesh(geometry, material);
+
+          sphere.position.set(
+            (Math.random() - 0.5) * 6,
+            (Math.random() - 0.5) * 6,
+            (Math.random() - 0.5) * 2
+          );
+
+          spheres.push(sphere);
+          scene.add(sphere);
+        }
+
+        const light = new THREE.PointLight(0xffffff, 1, 100);
+        light.position.set(5, 5, 5);
+        scene.add(light);
+
+        const ambientLight = new THREE.AmbientLight(0x404040);
+        scene.add(ambientLight);
+
+        const mouse = new THREE.Vector2();
+        const raycaster = new THREE.Raycaster();
+
+        const onMouseMove = (event) => {
+          const rect = container.getBoundingClientRect();
+          mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+          mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+        };
+
+        container.addEventListener('mousemove', onMouseMove);
+
+        function animate() {
+          raycaster.setFromCamera(mouse, camera);
+          const intersectPoint = new THREE.Vector3();
+          raycaster.ray.at(5, intersectPoint);
+
+          spheres.forEach(sphere => {
+            const direction = intersectPoint.clone().sub(sphere.position);
+            const distance = direction.length();
+
+            if (distance < 3) {
+              direction.normalize().multiplyScalar(0.05 * (1 - distance / 3));
+              sphere.position.add(direction);
+            }
+          });
+
+          renderer.render(scene, camera);
+          sceneRef.current.animationId = requestAnimationFrame(animate);
+        }
+        animate();
+
+        return () => {
+          container.removeEventListener('mousemove', onMouseMove);
+          spheres.forEach(sphere => {
+            sphere.geometry.dispose();
+            sphere.material.dispose();
+          });
+          light.dispose();
+          ambientLight.dispose();
+        };
+      }
+
+      // Effect 18: Hover Effect
+      function createHoverEffect(scene, camera, renderer, container) {
+        camera.position.z = 5;
+
+        const cubes = [];
+
+        for (let i = 0; i < 5; i++) {
+          for (let j = 0; j < 5; j++) {
+            const geometry = new THREE.BoxGeometry(0.5, 0.5, 0.5);
+            const material = new THREE.MeshPhongMaterial({ color: 0x4488ff });
+            const cube = new THREE.Mesh(geometry, material);
+
+            cube.position.set((i - 2) * 1, (j - 2) * 1, 0);
+            cubes.push(cube);
+            scene.add(cube);
+          }
+        }
+
+        const light = new THREE.PointLight(0xffffff, 1, 100);
+        light.position.set(5, 5, 5);
+        scene.add(light);
+
+        const ambientLight = new THREE.AmbientLight(0x404040);
+        scene.add(ambientLight);
+
+        const raycaster = new THREE.Raycaster();
+        const mouse = new THREE.Vector2();
+
+        const onMouseMove = (event) => {
+          const rect = container.getBoundingClientRect();
+          mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+          mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+
+          raycaster.setFromCamera(mouse, camera);
+          const intersects = raycaster.intersectObjects(cubes);
+
+          cubes.forEach(cube => {
+            const targetScale = 1;
+            const targetColor = 0x4488ff;
+
+            cube.scale.lerp(new THREE.Vector3(targetScale, targetScale, targetScale), 0.1);
+            cube.material.color.lerp(new THREE.Color(targetColor), 0.1);
+          });
+
+          if (intersects.length > 0) {
+            const cube = intersects[0].object;
+            cube.scale.set(1.5, 1.5, 1.5);
+            cube.material.color.set(0xff6600);
+          }
+        };
+
+        container.addEventListener('mousemove', onMouseMove);
+
+        function animate() {
+          renderer.render(scene, camera);
+          sceneRef.current.animationId = requestAnimationFrame(animate);
+        }
+        animate();
+
+        return () => {
+          container.removeEventListener('mousemove', onMouseMove);
+          cubes.forEach(cube => {
+            cube.geometry.dispose();
+            cube.material.dispose();
+          });
+          light.dispose();
+          ambientLight.dispose();
+        };
+      }
+
+      // Effect 19: Draggable Objects
+      function createDragEffect(scene, camera, renderer, container) {
+        camera.position.z = 5;
+
+        const objects = [];
+
+        for (let i = 0; i < 5; i++) {
+          const geometry = new THREE.SphereGeometry(0.5, 32, 32);
+          const material = new THREE.MeshPhongMaterial({
+            color: new THREE.Color().setHSL(i / 5, 1, 0.5),
+          });
+          const sphere = new THREE.Mesh(geometry, material);
+
+          sphere.position.set((i - 2) * 1.5, 0, 0);
+          objects.push(sphere);
+          scene.add(sphere);
+        }
+
+        const light = new THREE.PointLight(0xffffff, 1, 100);
+        light.position.set(5, 5, 5);
+        scene.add(light);
+
+        const ambientLight = new THREE.AmbientLight(0x404040);
+        scene.add(ambientLight);
+
+        const raycaster = new THREE.Raycaster();
+        const mouse = new THREE.Vector2();
+        let selectedObject = null;
+        const plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), -5);
+        const intersection = new THREE.Vector3();
+
+        const onMouseDown = (event) => {
+          const rect = container.getBoundingClientRect();
+          mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+          mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+
+          raycaster.setFromCamera(mouse, camera);
+          const intersects = raycaster.intersectObjects(objects);
+
+          if (intersects.length > 0) {
+            selectedObject = intersects[0].object;
+            container.style.cursor = 'grabbing';
+          }
+        };
+
+        const onMouseMove = (event) => {
+          const rect = container.getBoundingClientRect();
+          mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+          mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+
+          if (selectedObject) {
+            raycaster.setFromCamera(mouse, camera);
+            raycaster.ray.intersectPlane(plane, intersection);
+            selectedObject.position.copy(intersection);
+          }
+        };
+
+        const onMouseUp = () => {
+          selectedObject = null;
+          container.style.cursor = 'grab';
+        };
+
+        container.style.cursor = 'grab';
+        container.addEventListener('mousedown', onMouseDown);
+        container.addEventListener('mousemove', onMouseMove);
+        container.addEventListener('mouseup', onMouseUp);
+
+        function animate() {
+          objects.forEach(obj => {
+            obj.rotation.y += 0.01;
+          });
+
+          renderer.render(scene, camera);
+          sceneRef.current.animationId = requestAnimationFrame(animate);
+        }
+        animate();
+
+        return () => {
+          container.style.cursor = 'default';
+          container.removeEventListener('mousedown', onMouseDown);
+          container.removeEventListener('mousemove', onMouseMove);
+          container.removeEventListener('mouseup', onMouseUp);
+          objects.forEach(obj => {
+            obj.geometry.dispose();
+            obj.material.dispose();
+          });
+          light.dispose();
+          ambientLight.dispose();
+        };
+      }
+
+      // Effect 20: Scroll Linked
+      function createScrollEffect(scene, camera, renderer) {
+        camera.position.z = 5;
+
+        const objects = [];
+
+        for (let i = 0; i < 10; i++) {
+          const geometry = new THREE.BoxGeometry(1, 1, 1);
+          const material = new THREE.MeshPhongMaterial({
+            color: new THREE.Color().setHSL(i / 10, 1, 0.5),
+          });
+          const cube = new THREE.Mesh(geometry, material);
+
+          cube.position.set(0, i * 2 - 10, 0);
+          objects.push(cube);
+          scene.add(cube);
+        }
+
+        const light = new THREE.PointLight(0xffffff, 1, 100);
+        light.position.set(5, 5, 5);
+        scene.add(light);
+
+        const ambientLight = new THREE.AmbientLight(0x404040);
+        scene.add(ambientLight);
+
+        let scrollY = 0;
+
+        const onWheel = (event) => {
+          scrollY += event.deltaY * 0.001;
+          scrollY = Math.max(-5, Math.min(5, scrollY));
+        };
+
+        window.addEventListener('wheel', onWheel);
+
+        function animate() {
+          camera.position.y = -scrollY * 2;
+
+          objects.forEach((obj, i) => {
+            obj.rotation.x += 0.01;
+            obj.rotation.y += 0.01;
+
+            const distance = Math.abs(obj.position.y - camera.position.y);
+            const scale = Math.max(0.5, 1 - distance * 0.1);
+            obj.scale.set(scale, scale, scale);
+          });
+
+          renderer.render(scene, camera);
+          sceneRef.current.animationId = requestAnimationFrame(animate);
+        }
+        animate();
+
+        return () => {
+          window.removeEventListener('wheel', onWheel);
+          objects.forEach(obj => {
+            obj.geometry.dispose();
+            obj.material.dispose();
+          });
+          light.dispose();
+          ambientLight.dispose();
+        };
+      }
+
+      // Effect 21: Mouse Trail
+      function createMouseTrailEffect(scene, camera, renderer, container) {
+        camera.position.z = 5;
+
+        const particles = [];
+
+        const light = new THREE.AmbientLight(0xffffff);
+        scene.add(light);
+
+        const mouse = new THREE.Vector2();
+        const raycaster = new THREE.Raycaster();
+
+        const onMouseMove = (event) => {
+          const rect = container.getBoundingClientRect();
+          mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+          mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+
+          raycaster.setFromCamera(mouse, camera);
+          const intersectPoint = new THREE.Vector3();
+          raycaster.ray.at(5, intersectPoint);
+
+          const geometry = new THREE.SphereGeometry(0.1, 16, 16);
+          const material = new THREE.MeshBasicMaterial({
+            color: new THREE.Color().setHSL(Math.random(), 1, 0.5),
+            transparent: true,
+            opacity: 1,
+          });
+          const particle = new THREE.Mesh(geometry, material);
+          particle.position.copy(intersectPoint);
+
+          particles.push({ mesh: particle, life: 1 });
+          scene.add(particle);
+        };
+
+        container.addEventListener('mousemove', onMouseMove);
+
+        function animate() {
+          for (let i = particles.length - 1; i >= 0; i--) {
+            const particle = particles[i];
+            particle.life -= 0.02;
+
+            particle.mesh.material.opacity = particle.life;
+            particle.mesh.scale.multiplyScalar(0.95);
+
+            if (particle.life <= 0) {
+              scene.remove(particle.mesh);
+              particle.mesh.geometry.dispose();
+              particle.mesh.material.dispose();
+              particles.splice(i, 1);
+            }
+          }
+
+          renderer.render(scene, camera);
+          sceneRef.current.animationId = requestAnimationFrame(animate);
+        }
+        animate();
+
+        return () => {
+          container.removeEventListener('mousemove', onMouseMove);
+          particles.forEach(p => {
+            p.mesh.geometry.dispose();
+            p.mesh.material.dispose();
+          });
+          light.dispose();
+        };
+      }
+
+      // Effect 22: Cursor Effect
+      function createCursorEffect(scene, camera, renderer, container) {
+        camera.position.z = 5;
+
+        const cursorGeometry = new THREE.RingGeometry(0.2, 0.3, 32);
+        const cursorMaterial = new THREE.MeshBasicMaterial({
+          color: 0xff00ff,
+          side: THREE.DoubleSide,
+        });
+        const cursor = new THREE.Mesh(cursorGeometry, cursorMaterial);
+        scene.add(cursor);
+
+        const ripples = [];
+
+        const light = new THREE.AmbientLight(0xffffff);
+        scene.add(light);
+
+        const mouse = new THREE.Vector2();
+        const raycaster = new THREE.Raycaster();
+
+        const onMouseMove = (event) => {
+          const rect = container.getBoundingClientRect();
+          mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+          mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+
+          raycaster.setFromCamera(mouse, camera);
+          const intersectPoint = new THREE.Vector3();
+          raycaster.ray.at(5, intersectPoint);
+
+          cursor.position.copy(intersectPoint);
+        };
+
+        const onClick = () => {
+          const rippleGeometry = new THREE.RingGeometry(0.1, 0.2, 32);
+          const rippleMaterial = new THREE.MeshBasicMaterial({
+            color: 0x00ffff,
+            transparent: true,
+            opacity: 1,
+            side: THREE.DoubleSide,
+          });
+          const ripple = new THREE.Mesh(rippleGeometry, rippleMaterial);
+          ripple.position.copy(cursor.position);
+
+          ripples.push({ mesh: ripple, life: 1 });
+          scene.add(ripple);
+        };
+
+        container.addEventListener('mousemove', onMouseMove);
+        container.addEventListener('click', onClick);
+        container.style.cursor = 'none';
+
+        function animate() {
+          cursor.rotation.z += 0.05;
+
+          for (let i = ripples.length - 1; i >= 0; i--) {
+            const ripple = ripples[i];
+            ripple.life -= 0.02;
+
+            const scale = 1 + (1 - ripple.life) * 3;
+            ripple.mesh.scale.set(scale, scale, 1);
+
+            ripple.mesh.material.opacity = ripple.life;
+
+            if (ripple.life <= 0) {
+              scene.remove(ripple.mesh);
+              ripple.mesh.geometry.dispose();
+              ripple.mesh.material.dispose();
+              ripples.splice(i, 1);
+            }
+          }
+
+          renderer.render(scene, camera);
+          sceneRef.current.animationId = requestAnimationFrame(animate);
+        }
+        animate();
+
+        return () => {
+          container.style.cursor = 'default';
+          container.removeEventListener('mousemove', onMouseMove);
+          container.removeEventListener('click', onClick);
+          cursor.geometry.dispose();
+          cursor.material.dispose();
+          ripples.forEach(r => {
+            r.mesh.geometry.dispose();
+            r.mesh.material.dispose();
+          });
+          light.dispose();
+        };
+      }
+
+      const groupedEffects = effects.reduce((acc, effect) => {
+        if (!acc[effect.category]) {
+          acc[effect.category] = [];
+        }
+        acc[effect.category].push(effect);
+        return acc;
+      }, {});
+
+      const currentEffectData = effects.find(e => e.id === currentEffect);
+
+      return (
+        <div className="relative w-full h-screen bg-black overflow-hidden">
+          <button
+            onClick={() => setMenuOpen(!menuOpen)}
+            className="absolute top-4 left-4 z-50 px-4 py-2 bg-gray-800 text-white rounded-lg hover:bg-gray-700 transition-colors shadow-lg"
+          >
+            {menuOpen ? '✕ Close' : '☰ Menu'}
+          </button>
+
+          <div className="absolute top-4 right-4 z-40 px-4 py-2 bg-gray-800 text-white rounded-lg shadow-lg">
+            <div className="font-bold">{currentEffectData?.name}</div>
+            <div className="text-xs text-gray-400">{currentEffectData?.desc}</div>
+          </div>
+
+          {menuOpen && (
+            <div className="absolute top-0 left-0 w-80 h-full bg-gray-900 text-white z-40 overflow-y-auto shadow-2xl">
+              <div className="p-4 pt-20">
+                <h2 className="text-2xl font-bold mb-2">Three.js Showcase</h2>
+                <p className="text-sm text-gray-400 mb-6">22種類のエフェクト & アニメーション</p>
+                {Object.entries(groupedEffects).map(([category, items]) => (
+                  <div key={category} className="mb-8">
+                    <h3 className="text-sm font-semibold text-gray-400 mb-3 uppercase tracking-wider border-b border-gray-700 pb-2">
+                      {category}
+                    </h3>
+                    <div className="space-y-2">
+                      {items.map(effect => (
+                        <button
+                          key={effect.id}
+                          onClick={() => {
+                            setCurrentEffect(effect.id);
+                            setMenuOpen(false);
+                          }}
+                          className={`w-full text-left px-3 py-3 rounded-lg transition-all ${
+                            currentEffect === effect.id
+                              ? 'bg-blue-600 text-white shadow-md transform scale-105'
+                              : 'hover:bg-gray-800 text-gray-300 hover:translate-x-1'
+                          }`}
+                        >
+                          <div className="font-medium">{effect.name}</div>
+                          <div className="text-xs opacity-75 mt-1">{effect.desc}</div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div ref={containerRef} className="w-full h-full" />
+        </div>
+      );
+    };
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<ThreeJSEffectsShowcase />);
+  </script>
+</body>
+</html>
